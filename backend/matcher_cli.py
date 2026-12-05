@@ -31,6 +31,9 @@ def main() -> int:
             student_interests=request.get("student_interests") or None,
             top_n=request.get("top_n", 10),
             assessed_only=request.get("assessed_only", False),
+            assessment=request.get("assessment") or {},
+            profile_context=request.get("profile_context", ""),
+            ranking_strategy=request.get("ranking_strategy", "skill_riasec"),
         )
         json.dump([asdict(result) for result in results], sys.stdout, allow_nan=False)
         return 0

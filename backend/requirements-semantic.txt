@@ -1,0 +1,2 @@
+# Optional CPU Sentence-BERT runtime used by the semantic career reranker.
+sentence-transformers>=3.4,<6

@@ -19,6 +19,8 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+      args:
+        INSTALL_SEMANTIC_MATCHER: ${INSTALL_SEMANTIC_MATCHER:-false}
     restart: unless-stopped
     environment:
       SERVER_ADDRESS: 0.0.0.0
@@ -39,10 +41,18 @@ services:
       CAREER_AI_API_KEY: ${CAREER_AI_API_KEY:-}
       CAREER_AI_BASE_URL: ${CAREER_AI_BASE_URL:-https://api.openai.com/v1}
       CAREER_AI_MODEL: ${CAREER_AI_MODEL:-gpt-4o-mini}
+      JOOBLE_API_KEY: ${JOOBLE_API_KEY:-}
+      JOOBLE_DEFAULT_LOCATION: ${JOOBLE_DEFAULT_LOCATION:-India}
+      ADZUNA_APP_ID: ${ADZUNA_APP_ID:-}
+      ADZUNA_APP_KEY: ${ADZUNA_APP_KEY:-}
+      ADZUNA_COUNTRY: ${ADZUNA_COUNTRY:-in}
+      CAREER_SEMANTIC_ENABLED: ${CAREER_SEMANTIC_ENABLED:-false}
+      CAREER_SEMANTIC_MODEL: ${CAREER_SEMANTIC_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
       ASSESSMENT_MAX_BODY_BYTES: ${ASSESSMENT_MAX_BODY_BYTES:-2097152}
     ports:
       - "127.0.0.1:8091:8091"
     volumes:
+      - career-guidance-semantic-cache:/home/appuser/.cache/huggingface
       - type: bind
         source: ${PROCESSED_DATA_DIR:-./data/processed}
         target: /app/data/processed
@@ -74,3 +84,4 @@ services:
 
 volumes:
   career-guidance-mysql:
+  career-guidance-semantic-cache:

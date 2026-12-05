@@ -1,4 +1,5 @@
 const API = import.meta.env.VITE_API_BASE_URL || '/api';
+const refreshRequests = new Map();
 
 async function readBody(response) {
   if (response.status === 204) return null;
@@ -29,7 +30,13 @@ async function csrfHeader() {
 export const authApi = {
   login: (credentials, scope = 'USER') => send('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Auth-Scope': scope }, body: JSON.stringify(credentials) }),
   register: (credentials, scope = 'USER') => send('/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Auth-Scope': scope }, body: JSON.stringify(credentials) }),
-  async refresh(scope = 'USER') { return send('/auth/refresh', { method: 'POST', headers: { ...(await csrfHeader()), 'X-Auth-Scope': scope } }); },
+  async refresh(scope = 'USER') {
+    if (refreshRequests.has(scope)) return refreshRequests.get(scope);
+    const request = (async () => send('/auth/refresh', { method: 'POST', headers: { ...(await csrfHeader()), 'X-Auth-Scope': scope } }))()
+      .finally(() => refreshRequests.delete(scope));
+    refreshRequests.set(scope, request);
+    return request;
+  },
   async logout(scope = 'USER') { return send('/auth/logout', { method: 'POST', headers: { ...(await csrfHeader()), 'X-Auth-Scope': scope } }); },
   me: (accessToken) => send('/me', { headers: { Authorization: `Bearer ${accessToken}` } }),
   async account(path, accessToken, options = {}) {

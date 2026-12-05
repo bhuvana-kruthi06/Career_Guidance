@@ -18,12 +18,20 @@ export default function RoadmapPage({ guestItems = [], guestChecks = {}, onGuest
   useEffect(() => { if (!authLoading) load(); }, [authLoading, load]);
   async function generate() {
     setGenerating(true); setError(''); setNotice('');
-    try { setRoadmap(await authApi.account('/roadmap', accessToken, { method: 'POST', body: {} })); setNotice('Your roadmap is ready and saved to your account.'); }
+    try {
+      const updated = await authApi.account('/roadmap', accessToken, { method: 'POST', body: {} });
+      setRoadmap({ ...updated, legacyProgress: updated.legacyProgress ?? roadmap?.legacyProgress ?? [] });
+      setNotice('Your roadmap is ready and saved to your account.');
+    }
     catch (e) { setError(e.message); } finally { setGenerating(false); }
   }
   async function toggle(phaseId, itemId, itemType, complete) {
     setSaving(itemId); setError(''); setNotice('');
-    try { setRoadmap(await authApi.account('/roadmap/progress', accessToken, { method: 'PUT', body: { phaseId, itemId, itemType, complete } })); setNotice('Roadmap progress saved.'); }
+    try {
+      const updated = await authApi.account('/roadmap/progress', accessToken, { method: 'PUT', body: { phaseId, itemId, itemType, complete } });
+      setRoadmap({ ...updated, legacyProgress: updated.legacyProgress ?? roadmap?.legacyProgress ?? [] });
+      setNotice('Roadmap progress saved.');
+    }
     catch (e) { setError(e.message); } finally { setSaving(''); }
   }
   if (authLoading || loading) return <section className="workspace-page intelligence-page"><header className="page-title"><Skeleton className="skeleton-title" /><Skeleton className="skeleton-line" /></header><Card><Skeleton className="skeleton-title" /><Skeleton className="skeleton-line" /><Skeleton className="skeleton-line" /></Card></section>;
@@ -34,6 +42,7 @@ export default function RoadmapPage({ guestItems = [], guestChecks = {}, onGuest
   return <section className="workspace-page intelligence-page roadmap-intelligence-page">
     <header className="page-title"><p className="eyebrow">GROWTH · PERSONAL ROADMAP</p><h1>Make progress one clear step at a time.</h1><p>Your plan combines your target role, weekly learning time, profile, resume review, assessment, and current skill gaps. Mark tasks as you complete them; the next phase unlocks when you finish its milestone.</p></header>
     {error && <div className="form-alert error" role="alert">{error}</div>}{notice && <div className="form-alert success" role="status">{notice}</div>}
+    {roadmap?.legacyProgress?.length > 0 && <Card className="roadmap-legacy-progress"><p className="card-eyebrow">PRESERVED CHECKLIST PROGRESS</p><h2>Previously saved steps</h2><p>Your earlier checklist progress is kept alongside this multi-phase roadmap.</p><div className="guest-roadmap-list">{roadmap.legacyProgress.map((item) => <div className={`roadmap-task ${item.complete ? 'is-complete' : ''}`} key={item.key}><span><strong>{item.title}</strong>{item.detail && <small>{item.detail}</small>}</span><Badge tone={item.complete ? 'cyan' : 'neutral'}>{item.complete ? 'Complete' : 'In progress'}</Badge></div>)}</div></Card>}
     {!phases.length ? <Card><EmptyState icon="arrow" title={hasTargetRole ? `Build a roadmap for ${roadmap?.roleTitle || roadmap?.targetRole?.title || 'your target role'}` : 'Choose a target role first'} description={hasTargetRole ? 'Your target role is selected. Generate a practical plan from your profile, skills, and learning goals.' : 'Select a career role first. Then you can generate a practical plan from your profile and learning goals.'} action={!hasTargetRole ? <Link className="ui-button ui-button--secondary" to="/careers">Choose a target role</Link> : null} />{hasTargetRole && <div className="roadmap-generate-action"><Button variant="ai" icon="sparkles" disabled={generating} onClick={generate}>{generating ? 'Building your plan…' : 'Generate my roadmap'}</Button></div>}</Card> : <>
       <Card variant="hero" className="roadmap-hero"><div><p className="card-eyebrow">YOUR TARGET</p><h2>{roadmap.roleTitle}</h2><p>{roadmap.weeklyHours} focused learning hours per week · {roadmap.careerGoal}</p><div className="roadmap-hero-meta"><Badge tone="cyan">PERSONALIZED PLAN</Badge><span>{roadmap.completedItems} / {roadmap.totalItems} tasks and milestones complete</span></div></div><ProgressRing value={roadmap.completionPercent} size={124} label="complete" color="var(--accent-cyan)" /><Button variant="secondary" icon="refresh" disabled={generating} onClick={generate}>{generating ? 'Refreshing…' : 'Regenerate plan'}</Button></Card>
       <div className="roadmap-timeline">{phases.map((phase, phaseIndex) => <article key={phase.id} className={`roadmap-phase roadmap-phase--${phase.state}`}><div className="roadmap-phase-rail"><span>{phase.complete ? <Icon name="check" size={15} /> : String(phaseIndex + 1).padStart(2, '0')}</span></div><Card className="roadmap-phase-card"><header><div><p className="card-eyebrow">PHASE {String(phaseIndex + 1).padStart(2, '0')} · {phase.durationWeeks} WEEKS</p><h2>{phase.title}</h2><p>{phase.description}</p></div><Badge tone={phase.state === 'completed' ? 'cyan' : phase.state === 'active' ? 'violet' : 'neutral'}>{phase.state.toUpperCase()}</Badge></header>

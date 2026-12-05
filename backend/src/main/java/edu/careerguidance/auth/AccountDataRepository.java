@@ -94,12 +94,11 @@ public class AccountDataRepository {
         }, userId);
     }
     @Transactional
-    public void replaceRoadmap(long userId, List<Map<String, Object>> items) {
-        jdbc.update("DELETE FROM roadmap_items WHERE user_id=?", userId);
+    public void mergeRoadmap(long userId, List<Map<String, Object>> items) {
         for (Map<String, Object> item : items) {
             String key = String.valueOf(item.get("key")); boolean complete = Boolean.TRUE.equals(item.get("complete"));
             Instant timestamp = item.get("completedAt") instanceof String value && !value.isBlank() ? Instant.parse(value) : (complete ? Instant.now() : null);
-            jdbc.update("INSERT INTO roadmap_items(user_id,item_key,item_json,is_complete,completed_at) VALUES(?,?,?,?,?)",
+            jdbc.update("INSERT IGNORE INTO roadmap_items(user_id,item_key,item_json,is_complete,completed_at) VALUES(?,?,?,?,?)",
                     userId, key, write(item), complete, timestamp == null ? null : Timestamp.from(timestamp));
         }
     }

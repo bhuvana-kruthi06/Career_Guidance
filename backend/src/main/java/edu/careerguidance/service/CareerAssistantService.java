@@ -15,6 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -24,10 +25,12 @@ public class CareerAssistantService {
     private final CareerAIProvider provider;
     private final ResourceCatalogService resources;
     private final List<Map<String, Object>> projectCatalog;
+    private final VaderSentimentService sentiment;
 
+    @Autowired
     public CareerAssistantService(CareerAIProvider provider, ResourceCatalogService resources, ObjectMapper mapper,
-            @Value("${career-guidance.project-root:.}") String root) {
-        this.provider = provider; this.resources = resources;
+            @Value("${career-guidance.project-root:.}") String root, VaderSentimentService sentiment) {
+        this.provider = provider; this.resources = resources; this.sentiment = sentiment;
         List<Map<String, Object>> projects = List.of(); Path candidate = Path.of(root).toAbsolutePath().normalize();
         for (int depth = 0; depth < 4; depth++) {
             Path file = candidate.resolve("data/projects/project_catalog.json");
@@ -40,6 +43,11 @@ public class CareerAssistantService {
             candidate = candidate.getParent();
         }
         projectCatalog = projects;
+    }
+
+    /** Keeps direct unit construction compatible; Spring uses the injected service constructor. */
+    public CareerAssistantService(CareerAIProvider provider, ResourceCatalogService resources, ObjectMapper mapper, String root) {
+        this(provider, resources, mapper, root, new VaderSentimentService(mapper, root, "python"));
     }
 
     public Map<String, Object> generateRoadmap(Map<String, Object> profile, Map<String, Object> target,
@@ -118,9 +126,13 @@ public class CareerAssistantService {
     }
 
     public Map<String, Object> mentorReply(String prompt, Map<String, Object> context) {
+        Map<String, Object> emotionSignal = sentiment.analyze(prompt);
+        context.put("emotionSignal", emotionSignal);
         String fallback = mentorFallback(prompt, context); String contextText = toCompactContext(context);
         java.util.Optional<String> generated = provider.complete(contextText, prompt);
         String response = generated.orElse(fallback);
+        if ("negative".equals(emotionSignal.get("label")) && generated.isEmpty())
+            response = "We can take this one step at a time. " + response;
         String lower = prompt.toLowerCase(Locale.ROOT);
         List<Map<String, String>> actions = new ArrayList<>();
         if (lower.contains("resume")) actions.add(Map.of("label", "Analyze resume", "route", "/resume"));
@@ -129,7 +141,8 @@ public class CareerAssistantService {
         if (lower.contains("interview") || lower.contains("prepare")) actions.add(Map.of("label", "Start mock interview", "route", "/interview"));
         if (actions.isEmpty()) actions.add(Map.of("label", "Review skill gaps", "route", "/skill-gaps"));
         return Map.of("summary", response, "keyFindings", findings(context), "recommendedActions", actions,
-                "relevantProfileData", compactProfile(context), "provider", generated.isPresent() ? provider.providerName() : "offline_fallback");
+                "relevantProfileData", compactProfile(context), "provider", generated.isPresent() ? provider.providerName() : "offline_fallback",
+                "emotionSignal", emotionSignal);
     }
 
     public List<Map<String, Object>> interviewQuestions(String role, String type, String difficulty, List<Map<String, Object>> gaps) {
@@ -156,6 +169,10 @@ public class CareerAssistantService {
         String feedback = "Local fallback for " + role + " at " + difficulty.toLowerCase(Locale.ROOT) + " level: this rubric checks answer detail and structure, but cannot verify factual or technical correctness. Check those claims against a reliable source.";
         Map<String, Object> result = new LinkedHashMap<>(); result.put("answerDetail", answerDetail); result.put("structure", structure); result.put("communication", communication);
         result.put("missingPoints", missing); result.put("feedback", feedback);
+        Map<String, Object> emotionSignal = sentiment.analyze(answer);
+        result.put("emotionSignal", emotionSignal);
+        if (Boolean.TRUE.equals(emotionSignal.get("available")) && "negative".equals(emotionSignal.get("label")))
+            result.put("toneInsight", "The wording sounds self-critical. Describe the challenge and your actions in specific, neutral terms. This tone signal does not affect your interview score.");
         result.put("improvedSampleAnswer", "Use your own real example: Situation and task → the action you personally took → the outcome or lesson. For \"" + question + "\", name the relevant decision and evidence without adding claims that are not yours.");
         provider.complete("Role: " + role + "; interview difficulty: " + difficulty + "; question: " + question,
                 "Assess the answer's correctness to the extent you can, its structure, and communication. Point out inaccurate or unsupported claims; give concise actionable feedback and do not invent the candidate's experience: " + answer).ifPresent(ai -> result.put("aiFeedback", ai));

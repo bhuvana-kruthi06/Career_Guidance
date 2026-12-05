@@ -3,6 +3,7 @@ package edu.careerguidance.api;
 import edu.careerguidance.service.MatcherBridge;
 import edu.careerguidance.auth.AccountDataRepository;
 import edu.careerguidance.auth.CurrentUser;
+import edu.careerguidance.auth.CareerFusionBanditService;
 import jakarta.validation.Valid;
 import java.util.Map;
 import java.util.Set;
@@ -27,9 +28,11 @@ public class MatchController {
     private final MatcherBridge matcher;
     private final ObjectProvider<AccountDataRepository> accountData;
     private final ObjectMapper mapper;
+    private final ObjectProvider<CareerFusionBanditService> fusion;
 
-    public MatchController(MatcherBridge matcher, ObjectProvider<AccountDataRepository> accountData, ObjectMapper mapper) {
-        this.matcher = matcher; this.accountData = accountData; this.mapper = mapper;
+    public MatchController(MatcherBridge matcher, ObjectProvider<AccountDataRepository> accountData, ObjectMapper mapper,
+            ObjectProvider<CareerFusionBanditService> fusion) {
+        this.matcher = matcher; this.accountData = accountData; this.mapper = mapper; this.fusion = fusion;
     }
 
     @GetMapping("/skills")
@@ -48,11 +51,15 @@ public class MatchController {
                 .anyMatch(code -> code == null || !RIASEC.contains(code.trim().toUpperCase()))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Interests must use R, I, A, S, E, or C.");
         }
+        CareerFusionBanditService adaptive = fusion.getIfAvailable();
+        String strategy = user == null || adaptive == null ? "skill_riasec" : adaptive.select(user.id());
         JsonNode results = matcher.match(Map.of(
                 "student_skills", request.getStudentSkills(),
                 "student_interests", request.getStudentInterests() == null ? Set.of() : request.getStudentInterests(),
                 "top_n", request.getTopN() == null ? 10 : request.getTopN(),
-                "assessed_only", request.isAssessedOnly()));
+                "assessed_only", request.isAssessedOnly(),
+                "assessment", request.getAssessment(),
+                "profile_context", request.getProfileContext(), "ranking_strategy", strategy));
         if (user != null && results.isArray()) {
             List<Map<String, Object>> records = mapper.convertValue(results, new TypeReference<>() {});
             accountData.ifAvailable(repository -> repository.saveMatch(user.id(), request.getStudentSkills(), request.getStudentInterests(), records));

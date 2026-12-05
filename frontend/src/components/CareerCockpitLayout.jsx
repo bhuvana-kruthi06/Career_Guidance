@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { authApi } from '../api/auth.js';
@@ -22,7 +22,6 @@ const groups = [
     { id: 'interview', label: 'Interviews', icon: 'sparkles' },
   ] },
   { label: 'TRACKING', items: [
-    { id: 'saved', label: 'Saved careers', icon: 'briefcase' },
     { id: 'applications', label: 'Applications', icon: 'briefcase' },
     { id: 'insights', label: 'Insights', icon: 'chart', accountOnly: true },
   ] },
@@ -39,14 +38,14 @@ const mobileItems = [
 ];
 
 function destination(id) {
-  return ({ overview: 'overview', profile: 'profile', assessment: 'assessment', careerRoles: 'careers', skillGaps: 'skill-gaps', roadmap: 'roadmap', projects: 'projects', resume: 'resume', interview: 'interview', jobMatcher: 'job-matcher', saved: 'saved', compare: 'compare', applications: 'applications', settings: 'settings', insights: 'account' })[id];
+  return ({ overview: 'overview', profile: 'profile', assessment: 'assessment', careerRoles: 'careers', skillGaps: 'skill-gaps', roadmap: 'roadmap', projects: 'projects', resume: 'resume', interview: 'interview', compare: 'compare', applications: 'applications', settings: 'settings', insights: 'account' })[id];
 }
 
 function routeFor(id) {
-  return ({ overview: '/overview', profile: '/profile', assessment: '/assessment', careerRoles: '/careers', skillGaps: '/skill-gaps', roadmap: '/roadmap', projects: '/projects', resume: '/resume', interview: '/interview', jobMatcher: '/job-matcher', saved: '/saved', compare: '/compare', applications: '/applications', settings: '/settings', insights: '/account' })[id];
+  return ({ overview: '/overview', profile: '/profile', assessment: '/assessment', careerRoles: '/careers', skillGaps: '/skill-gaps', roadmap: '/roadmap', projects: '/projects', resume: '/resume', interview: '/interview', compare: '/compare', applications: '/applications', settings: '/settings', insights: '/account' })[id];
 }
 
-export default function CareerCockpitLayout({ children, page, setPage, savedCount, firstName, stage, connection, loadingSkills, onReconnect, theme, onThemeChange, openMentorOnLoad = false }) {
+export default function CareerCockpitLayout({ children, page, setPage, firstName, stage, connection, loadingSkills, onReconnect, theme, onThemeChange, openMentorOnLoad = false }) {
   const { enabled, user, logout, accessToken, loading: authLoading } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -64,6 +63,9 @@ export default function CareerCockpitLayout({ children, page, setPage, savedCoun
   const [mentorSending, setMentorSending] = useState(false);
   const [mentorError, setMentorError] = useState('');
   const [mentorLoading, setMentorLoading] = useState(false);
+  const [mentorLanguage, setMentorLanguage] = useState('en-IN');
+  const [voiceMessage, setVoiceMessage] = useState('');
+  const mentorRecognition = useRef(null);
   const displayName = firstName || user?.email?.split('@')[0] || 'Your profile';
   const allItems = useMemo(() => groups.flatMap((group) => group.items), []);
   const filteredItems = allItems.filter((item) => item.label.toLowerCase().includes(query.trim().toLowerCase()));
@@ -102,6 +104,20 @@ export default function CareerCockpitLayout({ children, page, setPage, savedCoun
   }
 
   function openMentor() { setMentorOpen(true); setMentorError(''); }
+  function closeMentor() { mentorRecognition.current?.abort?.(); window.speechSynthesis?.cancel?.(); setVoiceMessage(''); setMentorOpen(false); }
+  function startMentorVoice() {
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) { setMentorError('Speech recognition is not available in this browser. Type your question instead.'); return; }
+    const recognition = new Recognition(); recognition.lang = mentorLanguage; recognition.interimResults = false; recognition.maxAlternatives = 1;
+    recognition.onresult = (event) => { const spoken = event.results?.[0]?.[0]?.transcript?.trim(); if (spoken) setPrompt((current) => `${current}${current.trim() ? ' ' : ''}${spoken}`); };
+    recognition.onerror = () => setMentorError('Voice recognition could not start. Check microphone permission or type your question.');
+    recognition.onend = () => setVoiceMessage('');
+    mentorRecognition.current = recognition; setVoiceMessage('Listening…'); setMentorError(''); recognition.start();
+  }
+  function speakMentor(text) {
+    if (!('speechSynthesis' in window)) { setMentorError('Speech playback is not available in this browser.'); return; }
+    window.speechSynthesis.cancel(); const utterance = new SpeechSynthesisUtterance(text); utterance.lang = mentorLanguage; window.speechSynthesis.speak(utterance);
+  }
   function startNewMentorChat() { setMentorConversationId(null); setMentorMessages([]); setPrompt(''); setMentorError(''); }
   async function submitPrompt(event) {
     event.preventDefault(); const message = prompt.trim(); if (!message || mentorSending) return;
@@ -160,7 +176,7 @@ export default function CareerCockpitLayout({ children, page, setPage, savedCoun
     <div className="main-column cockpit-main">
       <header className="topbar cockpit-topbar">
         <IconButton className="mobile-menu-button" label="Open navigation" onClick={() => setMobileOpen(true)}><Icon name="menu" /></IconButton>
-        <div className="topbar-context"><span className="context-mark"><Icon name="grid" size={15} /></span><span>{page === 'overview' ? 'Workspace' : 'Career workspace'} <b>/</b> {({ overview: 'Dashboard', explore: 'Career match', profile: 'Profile', assessment: 'Career assessment', roadmap: 'Growth plan', projects: 'Project recommender', resume: 'Resume analyzer', 'skill-gaps': 'Skill gap analysis', interview: 'Interview studio', 'job-matcher': 'Job description matcher', applications: 'Application tracker', saved: 'Saved careers', careers: 'Career roles', 'career-detail': 'Role details', compare: 'Compare paths', settings: 'Settings' })[page] || 'Workspace'}</span></div>
+        <div className="topbar-context"><span className="context-mark"><Icon name="grid" size={15} /></span><span>{page === 'overview' ? 'Workspace' : 'Career workspace'} <b>/</b> {({ overview: 'Dashboard', explore: 'Career match', profile: 'Profile', assessment: 'Career assessment', roadmap: 'Growth plan', projects: 'Project recommender', resume: 'Resume analyzer', 'skill-gaps': 'Skill gap analysis', interview: 'Interview studio', applications: 'Application tracker', careers: 'Career roles', 'career-detail': 'Role details', compare: 'Compare paths', settings: 'Settings' })[page] || 'Workspace'}</span></div>
         <button className={`global-search ${searchOpen ? 'is-open' : ''}`} onClick={() => setSearchOpen((value) => !value)}><Icon name="search" size={16} /><span>Search workspace</span><kbd>⌘ K</kbd></button>
         <div className={`connection-pill ${connection}`} aria-live="polite"><span className="connection-dot" />{connection === 'online' ? 'Matcher ready' : connection === 'checking' ? 'Connecting' : 'Profile mode'}{connection === 'offline' && <button type="button" onClick={onReconnect} disabled={loadingSkills}>{loadingSkills ? 'Checking…' : 'Reconnect'}</button>}</div>
         <div className="topbar-actions">
@@ -178,17 +194,17 @@ export default function CareerCockpitLayout({ children, page, setPage, savedCoun
     <nav className="mobile-bottom-nav" aria-label="Quick navigation">{mobileItems.map((item) => <NavButton key={item.id} item={item} isMobile />)}</nav>
     <button className="floating-mentor" aria-label="Open AI mentor" onClick={openMentor}><Icon name="sparkles" size={20} /></button>
 
-    <Drawer open={mentorOpen} title="AI Mentor" onClose={() => setMentorOpen(false)}>
+    <Drawer open={mentorOpen} title="AI Mentor" onClose={closeMentor}>
       <div className="mentor-intro"><span className="ai-orb"><Icon name="sparkles" size={19} /></span><Badge tone={accessToken ? 'cyan' : 'neutral'}>{accessToken ? 'CAREER CONTEXT' : 'SIGN IN REQUIRED'}</Badge><p>Ask about your role, skill gaps, resume signal, learning plan, projects, or interview preparation. Conversations are private to your account.</p></div>
       {accessToken && <div className="mentor-history-strip"><button type="button" className={!mentorConversationId ? 'selected' : ''} onClick={startNewMentorChat}>＋ New chat</button>{mentorHistory.slice(0, 5).map((item) => <button type="button" key={item.conversationId} className={mentorConversationId === item.conversationId ? 'selected' : ''} onClick={() => selectMentorConversation(item.conversationId)}>{item.title}</button>)}</div>}
       {!accessToken ? <div className="mentor-signin"><p>Sign in to connect your profile and keep mentor history.</p><Link to="/login" onClick={() => setMentorOpen(false)}>Sign in <Icon name="arrowRight" size={14} /></Link></div> : <>
         <div className="mentor-chat-messages" aria-live="polite">{mentorLoading && !mentorMessages.length ? <div className="mentor-loading"><span /><span /><span />Loading your career context…</div> : null}
           {!mentorMessages.length && !mentorLoading ? <div className="mentor-suggestions"><p>Try asking about</p>{['What should I learn next?', 'Review my resume.', 'Suggest projects for my profile.', 'Prepare me for a role-specific interview.'].map((question) => <button key={question} type="button" onClick={() => setPrompt(question)}>{question}<Icon name="arrowRight" size={14} /></button>)}</div> : null}
-          {mentorMessages.map((message, index) => <article className={`mentor-message mentor-message--${message.role}`} key={`${message.createdAt || index}-${index}`}><span className="mentor-message-label">{message.role === 'user' ? 'YOU' : 'CAREER MENTOR'}</span><p>{message.content}</p>{message.structured && <div className="mentor-structured"><strong>Key findings</strong>{message.structured.keyFindings?.map((item) => <small key={item}>• {item}</small>)}<strong>Recommended actions</strong><div>{message.structured.recommendedActions?.map((action) => <button type="button" key={action.route} onClick={() => runMentorAction(action.route)}>{action.label} <Icon name="arrowRight" size={12} /></button>)}</div>{message.structured.provider === 'offline_fallback' && <small className="mentor-provider-note">Local career guidance fallback · no AI provider configured</small>}</div>}</article>)}
+          {mentorMessages.map((message, index) => <article className={`mentor-message mentor-message--${message.role}`} key={`${message.createdAt || index}-${index}`}><span className="mentor-message-label">{message.role === 'user' ? 'YOU' : 'CAREER MENTOR'}</span><p>{message.content}</p>{message.role === 'assistant' && <button type="button" className="mentor-speak-button" onClick={() => speakMentor(message.content)}>🔊 Listen</button>}{message.structured && <div className="mentor-structured">{message.structured.emotionSignal?.available && message.structured.emotionSignal.label === 'negative' && <small className="mentor-provider-note">A wording cue suggested more self-critical language. Take what helps; this is not a mental-health assessment.</small>}<strong>Key findings</strong>{message.structured.keyFindings?.map((item) => <small key={item}>• {item}</small>)}<strong>Recommended actions</strong><div>{message.structured.recommendedActions?.map((action) => <button type="button" key={action.route} onClick={() => runMentorAction(action.route)}>{action.label} <Icon name="arrowRight" size={12} /></button>)}</div>{message.structured.provider === 'offline_fallback' && <small className="mentor-provider-note">Local career guidance fallback · no AI provider configured</small>}</div>}</article>)}
           {mentorSending && <div className="mentor-loading"><span /><span /><span />Thinking through your career context…</div>}
         </div>
         {mentorError && <p className="mentor-error" role="alert">{mentorError}</p>}
-        <form className="mentor-composer" onSubmit={submitPrompt}><textarea value={prompt} maxLength={3000} onChange={(event) => setPrompt(event.target.value)} placeholder="Ask about your next step…" rows={3} aria-label="Ask the AI mentor" /><div><small>{enabled ? 'Your profile context stays server-side.' : 'Local account service unavailable.'}</small><Button variant="ai" size="sm" type="submit" disabled={!prompt.trim() || mentorSending} icon="arrowRight">{mentorSending ? 'Thinking…' : 'Send'}</Button></div></form>
+        <form className="mentor-composer" onSubmit={submitPrompt}><textarea value={prompt} maxLength={3000} onChange={(event) => setPrompt(event.target.value)} placeholder="Ask about your next step…" rows={3} aria-label="Ask the AI mentor" /><div className="mentor-voice-controls"><label>Voice language <select aria-label="Voice language" value={mentorLanguage} onChange={(event) => setMentorLanguage(event.target.value)}><option value="en-IN">English</option><option value="hi-IN">हिन्दी</option><option value="kn-IN">ಕನ್ನಡ</option></select></label><button type="button" onClick={startMentorVoice} disabled={Boolean(voiceMessage)}>🎙 {voiceMessage || 'Ask by voice'}</button></div><div><small>{enabled ? 'Browser speech input/output; career analysis stays server-side.' : 'Local account service unavailable.'}</small><Button variant="ai" size="sm" type="submit" disabled={!prompt.trim() || mentorSending} icon="arrowRight">{mentorSending ? 'Thinking…' : 'Send'}</Button></div></form>
       </>}
     </Drawer>
   </div>;

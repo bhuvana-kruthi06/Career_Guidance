@@ -69,6 +69,11 @@ public class CareerCatalogService {
         }).toList();
         Map<String, Object> result = new HashMap<>(publicCareer(career)); result.put("requirements", skills); return result;
     }
+    public List<Map<String, Object>> allDetails() {
+        if (!available()) throw new CatalogUnavailableException();
+        return careers.values().stream().sorted(Comparator.comparing(row -> String.valueOf(row.getOrDefault("occupation_title", "")), String.CASE_INSENSITIVE_ORDER))
+                .map(row -> detail(row.get("onet_soc_code"))).filter(java.util.Objects::nonNull).toList();
+    }
     private Map<String, String> publicCareer(Map<String, String> row) {
         Map<String, String> career = new HashMap<>();
         for (String key : List.of("onet_soc_code", "occupation_title", "description", "job_zone", "riasec_top1", "riasec_top2", "riasec_top3"))

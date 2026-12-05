@@ -59,3 +59,6 @@ logs/
 .pytest_cache/
 htmlcov/
 .coverage
+
+# --- Playwright output ---
+frontend/test-results/

@@ -3,6 +3,7 @@ package edu.careerguidance.auth;
 import edu.careerguidance.service.CareerAssistantService;
 import edu.careerguidance.service.CareerCatalogService;
 import edu.careerguidance.service.ResourceCatalogService;
+import edu.careerguidance.service.LiveJobSearchService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -17,6 +18,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -43,16 +45,27 @@ public class CareerToolsController {
     private final CareerCatalogService careers;
     private final ResourceCatalogService resources;
     private final CareerAssistantService assistant;
+    private final LiveJobSearchService liveJobs;
+    private final CareerFusionBanditService fusion;
 
+    @Autowired
     public CareerToolsController(CareerToolsRepository tools, CareerIntelligenceRepository intelligence,
             CareerIntelligenceController careerIntelligence, AccountDataRepository accounts, CareerCatalogService careers,
-            ResourceCatalogService resources, CareerAssistantService assistant) {
+            ResourceCatalogService resources, CareerAssistantService assistant, LiveJobSearchService liveJobs,
+            CareerFusionBanditService fusion) {
         this.tools = tools; this.intelligence = intelligence; this.careerIntelligence = careerIntelligence;
-        this.accounts = accounts; this.careers = careers; this.resources = resources; this.assistant = assistant;
+        this.accounts = accounts; this.careers = careers; this.resources = resources; this.assistant = assistant; this.liveJobs = liveJobs; this.fusion = fusion;
+    }
+
+    /** Keeps direct construction convenient for existing controller unit tests. */
+    CareerToolsController(CareerToolsRepository tools, CareerIntelligenceRepository intelligence,
+            CareerIntelligenceController careerIntelligence, AccountDataRepository accounts, CareerCatalogService careers,
+            ResourceCatalogService resources, CareerAssistantService assistant) {
+        this(tools, intelligence, careerIntelligence, accounts, careers, resources, assistant, null, null);
     }
 
     @GetMapping("/roadmap") public Map<String, Object> roadmap(@AuthenticationPrincipal CurrentUser user) {
-        return tools.record(user.id(), "ROADMAP", "active").map(record -> assistant.decorateRoadmap(object(record.get("data"))))
+        Map<String, Object> roadmap = tools.record(user.id(), "ROADMAP", "active").map(record -> assistant.decorateRoadmap(object(record.get("data"))))
                 .orElseGet(() -> {
                     Map<String, Object> empty = new LinkedHashMap<>();
                     empty.put("generated", false); empty.put("phases", List.of()); empty.put("completionPercent", 0);
@@ -61,6 +74,7 @@ public class CareerToolsController {
                     }, () -> empty.put("hasTargetRole", false));
                     return empty;
                 });
+        return roadmapView(user.id(), roadmap);
     }
     @PostMapping("/roadmap") public Map<String, Object> generateRoadmap(@AuthenticationPrincipal CurrentUser user) {
         Map<String, Object> profile = intelligence.profile(user.id()); Map<String, Object> target = intelligence.targetRole(user.id()).orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "Select a target role before generating a roadmap."));
@@ -70,7 +84,7 @@ public class CareerToolsController {
         Map<String, Object> current = tools.record(user.id(), "ROADMAP", "active").map(r -> object(r.get("data"))).orElse(Map.of());
         preserveRoadmapProgress(current, generated); generated.put("generated", true); generated.put("hasTargetRole", true);
         generated.put("targetRole", target); generated.put("updatedAt", java.time.Instant.now().toString());
-        tools.saveRecord(user.id(), "ROADMAP", "active", "Active", generated); return generated;
+        tools.saveRecord(user.id(), "ROADMAP", "active", "Active", generated); return roadmapView(user.id(), generated);
     }
     @PutMapping("/roadmap/progress") public Map<String, Object> updateRoadmap(@AuthenticationPrincipal CurrentUser user, @Valid @RequestBody RoadmapProgressRequest body) {
         Map<String, Object> roadmap = tools.record(user.id(), "ROADMAP", "active").map(r -> object(r.get("data")))
@@ -90,7 +104,7 @@ public class CareerToolsController {
         }
         if (!found) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Roadmap item was not found.");
         roadmap.put("updatedAt", java.time.Instant.now().toString()); assistant.decorateRoadmap(roadmap);
-        tools.saveRecord(user.id(), "ROADMAP", "active", "Active", roadmap); return roadmap;
+        tools.saveRecord(user.id(), "ROADMAP", "active", "Active", roadmap); return roadmapView(user.id(), roadmap);
     }
 
     @GetMapping("/projects") public Map<String, Object> projects(@AuthenticationPrincipal CurrentUser user) {
@@ -151,6 +165,11 @@ public class CareerToolsController {
         conversation.put("messages", messages); conversation.put("lastActivity", java.time.Instant.now().toString());
         tools.saveRecord(user.id(), "MENTOR", id, "Active", conversation);
         return Map.of("conversationId", id, "messages", List.of(messages.get(messages.size() - 2), messages.getLast()), "assistant", structured);
+    }
+
+    @PostMapping("/recommendation-feedback") public Map<String, Object> recommendationFeedback(
+            @AuthenticationPrincipal CurrentUser user, @Valid @RequestBody RecommendationFeedbackRequest body) {
+        return fusion.feedback(user.id(), body.strategy(), body.helpful(), body.roleCode());
     }
     @DeleteMapping("/mentor/{conversationId}") public void deleteMentorConversation(@AuthenticationPrincipal CurrentUser user,
             @PathVariable @Pattern(regexp="[0-9a-fA-F-]{36}") String conversationId) {
@@ -252,11 +271,42 @@ public class CareerToolsController {
                     "estimatedHours", 2, "resources", List.of(), "complete", false)));
         }
         if (tasks.isEmpty()) throw new ResponseStatusException(HttpStatus.CONFLICT, "This job description did not produce any learning tasks.");
-        if (tasks.isEmpty()) return roadmap;
+        if (tasks.isEmpty()) return roadmapView(user.id(), roadmap);
         weeks.add(new LinkedHashMap<>(Map.of("week", weekNumber, "title", "Job-specific priorities", "tasks", tasks)));
         phase.put("weeks", weeks); phase.put("durationWeeks", ((Number) phase.getOrDefault("durationWeeks", 0)).intValue() + 1);
         assistant.decorateRoadmap(roadmap); roadmap.put("updatedAt", java.time.Instant.now().toString());
-        tools.saveRecord(user.id(), "ROADMAP", "active", "Active", roadmap); return roadmap;
+        tools.saveRecord(user.id(), "ROADMAP", "active", "Active", roadmap); return roadmapView(user.id(), roadmap);
+    }
+
+    @GetMapping("/jobs/search") public Map<String, Object> searchLiveJobs(@AuthenticationPrincipal CurrentUser user,
+            @RequestParam(required=false) @Size(max=100) String location,
+            @RequestParam(required=false) @Size(max=180) String role,
+            @RequestParam(required=false) @Pattern(regexp="[0-9]{2}-[0-9]{4}\\.[0-9]{2}") String roleCode) {
+        String roleTitle;
+        if (roleCode != null && !roleCode.isBlank()) {
+            Map<String, Object> selected = careers.detail(roleCode);
+            if (selected == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Career role was not found.");
+            roleTitle = String.valueOf(selected.get("occupation_title"));
+        } else if (role != null && !role.isBlank()) {
+            roleTitle = role.trim();
+        } else {
+            Map<String, Object> target = intelligence.targetRole(user.id()).orElseThrow(() ->
+                    new ResponseStatusException(HttpStatus.CONFLICT, "Select a target career role before searching for jobs."));
+            roleTitle = String.valueOf(target.get("title"));
+        }
+        Map<String, Object> profile = intelligence.profile(user.id());
+        String searchLocation = location == null ? "" : location.trim();
+        if (searchLocation.isBlank() && profile.get("preferredLocations") instanceof List<?> preferences) {
+            searchLocation = preferences.stream().filter(String.class::isInstance).map(String.class::cast)
+                    .filter(value -> !value.equalsIgnoreCase("Remote") && !value.equalsIgnoreCase("Hybrid") && !value.equalsIgnoreCase("On-site"))
+                    .findFirst().orElse("");
+        }
+        List<String> skills = new ArrayList<>();
+        if (profile.get("skills") instanceof Map<?, ?> rated) rated.keySet().stream().filter(String.class::isInstance).map(String.class::cast).forEach(skills::add);
+        Map<String, Object> latestResume = intelligence.latestResume(user.id()).orElse(Map.of());
+        if (latestResume.get("extracted") instanceof Map<?, ?> extracted && extracted.get("skills") instanceof List<?> listed)
+            listed.stream().filter(String.class::isInstance).map(String.class::cast).forEach(skills::add);
+        return liveJobs.search(roleTitle, searchLocation, skills);
     }
 
     @GetMapping("/applications") public List<Map<String, Object>> applications(@AuthenticationPrincipal CurrentUser user,
@@ -287,6 +337,12 @@ public class CareerToolsController {
         value.put("jobLink", body.jobLink()); value.put("salary", body.salary()); value.put("location", body.location()); value.put("resumeVersion", body.resumeVersion());
         value.put("applicationDate", body.applicationDate() == null ? null : body.applicationDate().toString()); value.put("status", body.status()); value.put("notes", body.notes());
         value.put("followUpDate", body.followUpDate() == null ? null : body.followUpDate().toString()); return value;
+    }
+
+    private Map<String, Object> roadmapView(long userId, Map<String, Object> roadmap) {
+        Map<String, Object> response = new LinkedHashMap<>(roadmap);
+        response.put("legacyProgress", accounts.roadmap(userId));
+        return response;
     }
 
     private Map<String, Object> mentorContext(long userId) {
@@ -347,6 +403,8 @@ public class CareerToolsController {
     public record SaveProjectRequest(@NotBlank @Pattern(regexp="[a-z0-9-]{3,80}") String projectKey) { }
     public record ProjectStatusRequest(@NotBlank @Pattern(regexp="Planned|In Progress|Completed") String status) { }
     public record MentorMessageRequest(@NotBlank @Size(max=3000) String message, @Pattern(regexp="[0-9a-fA-F-]{36}") String conversationId) { }
+    public record RecommendationFeedbackRequest(@NotBlank @Pattern(regexp="skill_riasec|semantic_hybrid|interest_weighted") String strategy,
+            boolean helpful, @NotBlank @Pattern(regexp="[0-9]{2}-[0-9]{4}\\.[0-9]{2}") String roleCode) { }
     public record InterviewStartRequest(@Pattern(regexp="Technical|HR|Behavioral|Role-specific") String type,
             @Pattern(regexp="Beginner|Intermediate|Advanced") String difficulty, @Size(max=180) String role) {
         public InterviewStartRequest { if (type == null) type = "Role-specific"; if (difficulty == null) difficulty = "Intermediate"; }

@@ -270,23 +270,133 @@ class AuthFlowTest {
         csrf = csrfData();
         mvc.perform(put("/api/me/roadmap").header("Authorization", "Bearer " + tokenA).cookie(csrf.cookie())
                         .header("X-XSRF-TOKEN", csrf.value()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"items\":[{\"key\":\"skill-one\",\"title\":\"Build a skill\",\"complete\":true,\"completedAt\":\"2026-10-27T10:00:00Z\"}]}"))
-                .andExpect(status().isOk());
+                        .content("{\"items\":[{\"key\":\"skill-one\",\"title\":\"Build a skill\",\"complete\":true}]}"))
+                .andExpect(status().isMethodNotAllowed());
         mvc.perform(get("/api/me/roadmap").header("Authorization", "Bearer " + tokenA))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].complete").value(true)).andExpect(jsonPath("$[0].completedAt").isNotEmpty());
+                .andExpect(status().isOk()).andExpect(jsonPath("$.generated").value(false))
+                .andExpect(jsonPath("$.phases").isArray()).andExpect(jsonPath("$.legacyProgress").isArray()).andExpect(jsonPath("$.legacyProgress").isEmpty());
         mvc.perform(get("/api/me/roadmap").header("Authorization", "Bearer " + tokenB))
-                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+                .andExpect(status().isOk()).andExpect(jsonPath("$.generated").value(false)).andExpect(jsonPath("$.legacyProgress").isEmpty());
 
+        Long ownerId = jdbc.queryForObject("SELECT id FROM users WHERE email=?", Long.class, "owner-a@example.com");
+        jdbc.update("INSERT INTO roadmap_items(user_id,item_key,item_json,is_complete,completed_at) VALUES(?,?,?,?,?)",
+                ownerId, "legacy-existing", "{\"title\":\"Original saved step\",\"detail\":\"Keep this progress\"}", false, null);
         csrf = csrfData();
         mvc.perform(post("/api/me/import-local").header("Authorization", "Bearer " + tokenA).cookie(csrf.cookie())
-                        .header("X-XSRF-TOKEN", csrf.value()).contentType(MediaType.APPLICATION_JSON).content("{\"profile\":{\"name\":\"Mira\"},\"savedCareers\":[],\"roadmap\":[]}"))
+                        .header("X-XSRF-TOKEN", csrf.value()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"profile\":{\"name\":\"Mira\"},\"savedCareers\":[],\"roadmap\":[{\"key\":\"legacy-existing\",\"title\":\"Overwrite attempt\",\"detail\":\"Must not replace existing data\",\"complete\":true},{\"key\":\"legacy-new\",\"title\":\"Build a skill\",\"detail\":\"Imported checklist item\",\"complete\":true,\"completedAt\":\"2026-10-27T10:00:00Z\"}]}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.imported").value(true));
+        mvc.perform(get("/api/me/roadmap").header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.phases").isArray())
+                .andExpect(jsonPath("$.legacyProgress[0].key").value("legacy-existing"))
+                .andExpect(jsonPath("$.legacyProgress[0].title").value("Original saved step"))
+                .andExpect(jsonPath("$.legacyProgress[0].complete").value(false))
+                .andExpect(jsonPath("$.legacyProgress[1].key").value("legacy-new"))
+                .andExpect(jsonPath("$.legacyProgress[1].complete").value(true))
+                .andExpect(jsonPath("$.legacyProgress[1].completedAt").isNotEmpty());
+        mvc.perform(get("/api/me/roadmap").header("Authorization", "Bearer " + tokenB))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.legacyProgress").isEmpty());
         csrf = csrfData();
         mvc.perform(post("/api/me/import-local").header("Authorization", "Bearer " + tokenA).cookie(csrf.cookie())
                         .header("X-XSRF-TOKEN", csrf.value()).contentType(MediaType.APPLICATION_JSON).content("{\"profile\":{\"name\":\"Other\"}}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.imported").value(false));
     }
 
+
+    @Test
+    void generatesCanonicalRoadmapAndPersistsTaskCompletion() throws Exception {
+        String token = mapper.readTree(register("roadmap-flow@example.com").getContentAsString()).path("accessToken").asText();
+        CsrfData csrf = csrfData();
+        mvc.perform(put("/api/me/target-role").header("Authorization", "Bearer " + token).cookie(csrf.cookie())
+                        .header("X-XSRF-TOKEN", csrf.value()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"onetSocCode\":\"15-1252.00\"}"))
+                .andExpect(status().isOk());
+
+        csrf = csrfData();
+        var generated = mvc.perform(post("/api/me/roadmap").header("Authorization", "Bearer " + token).cookie(csrf.cookie())
+                        .header("X-XSRF-TOKEN", csrf.value()).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.generated").value(true))
+                .andExpect(jsonPath("$.phases").isArray()).andExpect(jsonPath("$.phases").isNotEmpty())
+                .andExpect(jsonPath("$.legacyProgress").isArray()).andReturn().getResponse();
+        var roadmap = mapper.readTree(generated.getContentAsString());
+        String phaseId = roadmap.path("phases").get(0).path("id").asText();
+        String itemId = roadmap.path("phases").get(0).path("weeks").get(0).path("tasks").get(0).path("id").asText();
+        org.junit.jupiter.api.Assertions.assertFalse(phaseId.isBlank());
+        org.junit.jupiter.api.Assertions.assertFalse(itemId.isBlank());
+
+        csrf = csrfData();
+        mvc.perform(put("/api/me/roadmap/progress").header("Authorization", "Bearer " + token).cookie(csrf.cookie())
+                        .header("X-XSRF-TOKEN", csrf.value()).contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsBytes(Map.of("phaseId", phaseId, "itemId", itemId, "itemType", "task", "complete", true))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.generated").value(true))
+                .andExpect(jsonPath("$.completedItems").value(1)).andExpect(jsonPath("$.legacyProgress").isArray());
+        mvc.perform(get("/api/me/roadmap").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.phases[0].weeks[0].tasks[0].complete").value(true))
+                .andExpect(jsonPath("$.completedItems").value(1));
+    }
+
+    @Test
+    void persistsRecommendationFeedbackWithCareerFusionRecordType() throws Exception {
+        String token = mapper.readTree(register("career-feedback@example.com").getContentAsString()).path("accessToken").asText();
+        CsrfData csrf = csrfData();
+        mvc.perform(post("/api/me/recommendation-feedback").header("Authorization", "Bearer " + token)
+                        .cookie(csrf.cookie()).header("X-XSRF-TOKEN", csrf.value()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"strategy\":\"skill_riasec\",\"helpful\":true,\"roleCode\":\"15-1252.00\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.arms.skill_riasec.trials").value(1))
+                .andExpect(jsonPath("$.arms.skill_riasec.positive").value(1));
+        org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM career_tool_records WHERE user_id=(SELECT id FROM users WHERE email=?) AND record_type='CAREER_FUSION'",
+                Integer.class, "career-feedback@example.com"));
+    }
+
+    @Test
+    void skillEvidenceIsSavedForTheSelectedRoleAndScopedToItsOwner() throws Exception {
+        String tokenA = mapper.readTree(register("evidence-owner@example.com").getContentAsString()).path("accessToken").asText();
+        String tokenB = mapper.readTree(register("evidence-other@example.com").getContentAsString()).path("accessToken").asText();
+        String roleCode = "15-1252.00";
+        String roleJson = mvc.perform(get("/api/careers/" + roleCode)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String skillName = mapper.readTree(roleJson).path("requirements").get(0).path("element_name").asText();
+
+        CsrfData csrf = csrfData();
+        mvc.perform(put("/api/me/target-role").header("Authorization", "Bearer " + tokenA).cookie(csrf.cookie())
+                        .header("X-XSRF-TOKEN", csrf.value()).contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsBytes(Map.of("onetSocCode", roleCode))))
+                .andExpect(status().isOk());
+
+        csrf = csrfData();
+        var saved = mvc.perform(post("/api/me/skill-gaps/evidence").header("Authorization", "Bearer " + tokenA).cookie(csrf.cookie())
+                        .header("X-XSRF-TOKEN", csrf.value()).contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsBytes(Map.of("skillName", skillName, "evidenceType", "Project", "title", "Synthetic portfolio project",
+                                "url", "https://example.test/project", "notes", "Built as a test fixture."))))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        var evidence = evidenceFor(mapper.readTree(saved), skillName);
+        org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM skill_evidence", Integer.class));
+        org.junit.jupiter.api.Assertions.assertEquals(1, evidence.size());
+        org.junit.jupiter.api.Assertions.assertEquals("Synthetic portfolio project", evidence.get(0).path("title").asText());
+        long evidenceId = evidence.get(0).path("id").asLong();
+
+        mvc.perform(delete("/api/me/skill-gaps/evidence/" + evidenceId).header("Authorization", "Bearer " + tokenB)
+                        .cookie((csrf = csrfData()).cookie()).header("X-XSRF-TOKEN", csrf.value()))
+                .andExpect(status().isNotFound());
+        String otherReport = mvc.perform(get("/api/me/skill-gaps").header("Authorization", "Bearer " + tokenB))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertTrue(mapper.readTree(otherReport).path("skills").isEmpty());
+
+        csrf = csrfData();
+        var removed = mvc.perform(delete("/api/me/skill-gaps/evidence/" + evidenceId).header("Authorization", "Bearer " + tokenA)
+                        .cookie(csrf.cookie()).header("X-XSRF-TOKEN", csrf.value()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertTrue(evidenceFor(mapper.readTree(removed), skillName).isEmpty());
+    }
+
+    private static java.util.List<com.fasterxml.jackson.databind.JsonNode> evidenceFor(com.fasterxml.jackson.databind.JsonNode report, String skillName) {
+        for (var skill : report.path("skills")) if (skillName.equalsIgnoreCase(skill.path("name").asText())) {
+            java.util.List<com.fasterxml.jackson.databind.JsonNode> evidence = new java.util.ArrayList<>();
+            skill.path("evidence").forEach(evidence::add);
+            return evidence;
+        }
+        return java.util.List.of();
+    }
 
     @Test
     void shortLoginPasswordStillGetsGenericUnauthorizedResponse() throws Exception {

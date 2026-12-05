@@ -19,6 +19,9 @@ public class MatchRequest {
     private boolean assessedOnly;
     @Size(max = 12)
     private Map<@NotBlank @Size(max = 80) String, Object> assessment = Map.of();
+    @Size(max = 2000)
+    private String profileContext = "";
+    private String rankingStrategy;
 
     public Map<String, Integer> getStudentSkills() { return studentSkills; }
     public void setStudentSkills(Map<String, Integer> studentSkills) { this.studentSkills = studentSkills; }
@@ -30,4 +33,8 @@ public class MatchRequest {
     public void setAssessedOnly(boolean assessedOnly) { this.assessedOnly = assessedOnly; }
     public Map<String, Object> getAssessment() { return assessment; }
     public void setAssessment(Map<String, Object> assessment) { this.assessment = assessment == null ? Map.of() : assessment; }
+    public String getProfileContext() { return profileContext; }
+    public void setProfileContext(String profileContext) { this.profileContext = profileContext == null ? "" : profileContext; }
+    public String getRankingStrategy() { return rankingStrategy; }
+    public void setRankingStrategy(String rankingStrategy) { this.rankingStrategy = rankingStrategy; }
 }

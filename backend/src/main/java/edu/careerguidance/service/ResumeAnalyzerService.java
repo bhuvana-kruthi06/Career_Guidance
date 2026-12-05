@@ -68,7 +68,7 @@ public class ResumeAnalyzerService {
             if (raw instanceof Map<?, ?> item && item.get("element_name") instanceof String value && !skillTerms.contains(value)) skillTerms.add(value);
         }
         LinkedHashSet<String> foundSkills = new LinkedHashSet<>();
-        for (String skill : skillTerms) if (containsPhrase(text, skill)) foundSkills.add(skill);
+        for (String skill : skillTerms) if (SkillPhraseMatcher.find(text, skill).isPresent()) foundSkills.add(skill);
         Map<String, Object> extracted = new java.util.LinkedHashMap<>();
         extracted.put("name", name); extracted.put("email", email); extracted.put("phone", phone);
         extracted.put("linkedIn", linkedIn); extracted.put("github", github); extracted.put("education", education);
@@ -83,7 +83,17 @@ public class ResumeAnalyzerService {
         List<Map<String, Object>> requirements = role != null && role.get("requirements") instanceof List<?> list
                 ? (List<Map<String, Object>>) (List<?>) list : List.of();
         List<String> required = requirements.stream().map(item -> String.valueOf(item.get("element_name"))).distinct().toList();
-        List<String> missing = role == null ? List.of() : required.stream().filter(skill -> !containsPhrase(text, skill)).limit(30).toList();
+        List<Map<String, Object>> roleSkillMatches = new ArrayList<>();
+        for (String skill : required) {
+            var evidence = SkillPhraseMatcher.find(text, skill);
+            Map<String, Object> item = new java.util.LinkedHashMap<>();
+            item.put("skill", skill); item.put("matched", evidence.isPresent());
+            item.put("matchType", evidence.map(match -> match.exact() ? "Exact phrase" : "Recognized variation").orElse("Missing"));
+            item.put("evidence", evidence.map(match -> SkillPhraseMatcher.evidenceLine(text, match, 240)).orElse(""));
+            roleSkillMatches.add(item);
+        }
+        List<String> missing = roleSkillMatches.stream().filter(item -> !Boolean.TRUE.equals(item.get("matched")))
+                .map(item -> String.valueOf(item.get("skill"))).limit(30).toList();
         int contactScore = (present(extracted.get("name")) ? 35 : 0) + (present(extracted.get("email")) ? 35 : 0)
                 + (present(extracted.get("phone")) ? 15 : 0) + (present(extracted.get("linkedIn")) || present(extracted.get("github")) ? 15 : 0);
         int skillsScore = skills.isEmpty() ? 20 : Math.min(100, 35 + skills.size() * 6);
@@ -111,6 +121,7 @@ public class ResumeAnalyzerService {
         if (text.lines().anyMatch(line -> line.length() > 180)) formatting.add("Some extracted lines are very long; check columns, wrapping, and reading order in the PDF.");
         if (!text.toLowerCase(Locale.ROOT).contains("linkedin.com") && !text.toLowerCase(Locale.ROOT).contains("github.com")) formatting.add("Add a professional LinkedIn or portfolio link if relevant to your field.");
         return Map.of("atsScore", ats, "sectionScores", sections, "missingKeywords", missing,
+                "roleSkillMatches", roleSkillMatches,
                 "weakBullets", weakBullets, "formattingSuggestions", formatting, "suggestions", suggestions,
                 "targetRoleTitle", role == null ? "General resume review" : role.getOrDefault("occupation_title", "Selected role"),
                 "targetRoleFeedback", role == null ? "Select a target role to receive occupation-specific keyword feedback." :

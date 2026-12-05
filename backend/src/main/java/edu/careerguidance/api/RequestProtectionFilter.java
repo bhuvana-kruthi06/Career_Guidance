@@ -40,6 +40,7 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
     private final int registrationRateCapacity;
     private final int maxBodyBytes;
     private final int assessmentMaxBodyBytes;
+    private final int importMaxBodyBytes;
     private final Semaphore matcherSlots;
     private final Map<String, Bucket> matchBuckets = new LinkedHashMap<>(128, 0.75f, true);
     private final Map<String, Bucket> loginBuckets = new LinkedHashMap<>(128, 0.75f, true);
@@ -51,12 +52,14 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
             @Value("${career-guidance.auth.registration-rate-capacity:5}") int registrationRateCapacity,
             @Value("${career-guidance.request.max-body-bytes:16384}") int maxBodyBytes,
             @Value("${career-guidance.request.assessment-max-body-bytes:2097152}") int assessmentMaxBodyBytes,
+            @Value("${career-guidance.request.import-max-body-bytes:2097152}") int importMaxBodyBytes,
             @Value("${career-guidance.matcher.max-concurrent:4}") int maxConcurrent) {
         this.rateCapacity = Math.max(1, rateCapacity);
         this.loginRateCapacity = Math.max(1, loginRateCapacity);
         this.registrationRateCapacity = Math.max(1, registrationRateCapacity);
         this.maxBodyBytes = Math.max(1024, maxBodyBytes);
         this.assessmentMaxBodyBytes = Math.max(this.maxBodyBytes, assessmentMaxBodyBytes);
+        this.importMaxBodyBytes = Math.max(this.maxBodyBytes, importMaxBodyBytes);
         this.matcherSlots = new Semaphore(Math.max(1, maxConcurrent), true);
     }
 
@@ -77,10 +80,13 @@ public class RequestProtectionFilter extends OncePerRequestFilter {
         boolean interviewRequest = apiPost && request.getRequestURI().startsWith("/api/me/interviews");
         boolean mentorRequest = apiPost && "/api/me/mentor".equals(request.getRequestURI());
         boolean assessmentRequest = apiPost && "/api/me/assessments".equals(request.getRequestURI());
-        int bodyLimit = assessmentRequest ? assessmentMaxBodyBytes : jobDescriptionRequest ? 64 * 1024 : interviewRequest ? 32 * 1024 : maxBodyBytes;
+        boolean importRequest = apiPost && "/api/me/import-local".equals(request.getRequestURI());
+        int bodyLimit = assessmentRequest ? assessmentMaxBodyBytes : importRequest ? importMaxBodyBytes
+                : jobDescriptionRequest ? 64 * 1024 : interviewRequest ? 32 * 1024 : maxBodyBytes;
         String oversizedMessage = jobDescriptionRequest ? "This job description request is too large. Keep it under 12,000 characters."
                 : interviewRequest ? "This interview request is too large. Shorten the answer and try again."
                 : assessmentRequest ? "This assessment submission exceeds the configured size limit. Shorten unusually large text entries and try again."
+                : importRequest ? "This browser data package is too large. Remove unneeded saved careers or results and try again."
                 : "The request is too large. Reduce the amount of submitted data.";
         boolean loginRequest = apiPost && "/api/auth/login".equals(request.getRequestURI());
         boolean registrationRequest = apiPost && "/api/auth/register".equals(request.getRequestURI());

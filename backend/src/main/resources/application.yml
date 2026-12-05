@@ -18,10 +18,17 @@ career-guidance:
     api-key: ${CAREER_AI_API_KEY:}
     base-url: ${CAREER_AI_BASE_URL:https://api.openai.com/v1}
     model: ${CAREER_AI_MODEL:gpt-4o-mini}
+  jobs:
+    jooble-api-key: ${JOOBLE_API_KEY:}
+    jooble-default-location: ${JOOBLE_DEFAULT_LOCATION:India}
+    adzuna-app-id: ${ADZUNA_APP_ID:}
+    adzuna-app-key: ${ADZUNA_APP_KEY:}
+    adzuna-country: ${ADZUNA_COUNTRY:in}
   python-executable: ${PYTHON_EXECUTABLE:venv/Scripts/python.exe}
   request:
     max-body-bytes: ${MATCH_MAX_BODY_BYTES:16384}
     assessment-max-body-bytes: ${ASSESSMENT_MAX_BODY_BYTES:2097152}
+    import-max-body-bytes: ${IMPORT_MAX_BODY_BYTES:2097152}
   rate-limit:
     capacity: ${MATCH_RATE_LIMIT_CAPACITY:20}
   matcher:

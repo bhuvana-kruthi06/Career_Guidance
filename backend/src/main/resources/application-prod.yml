@@ -1,2 +1,7 @@
 career-guidance:
   cors-origins: ${CORS_ORIGINS:}
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

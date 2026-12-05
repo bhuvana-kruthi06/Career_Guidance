@@ -66,16 +66,13 @@ public class AccountDataController {
     @DeleteMapping("/saved-careers/{code}") public void removeCareer(@AuthenticationPrincipal CurrentUser user, @PathVariable @Pattern(regexp = "[0-9]{2}-[0-9]{4}\\.[0-9]{2}") String code) {
         if (!data.removeCareer(user.id(), code)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
     }
-    @PutMapping("/roadmap") public void replaceRoadmap(@AuthenticationPrincipal CurrentUser user, @Valid @RequestBody RoadmapRequest body) {
-        data.replaceRoadmap(user.id(), body.items());
-    }
     @PostMapping("/import-local") @Transactional public Map<String, Object> importLocal(@AuthenticationPrincipal CurrentUser user, @Valid @RequestBody ImportRequest body) {
         if (data.imported(user.id())) return Map.of("imported", false, "reason", "already_imported");
         if (body.profile() != null) data.markImported(user.id(), body.profile());
         if (body.savedCareers() != null) for (Map<String, Object> career : body.savedCareers()) {
             Object code = career.get("onet_soc_code"); if (code instanceof String soc && soc.matches("[0-9]{2}-[0-9]{4}\\.[0-9]{2}")) data.saveCareer(user.id(), soc, career);
         }
-        if (body.roadmap() != null) data.replaceRoadmap(user.id(), body.roadmap());
+        if (body.roadmap() != null) data.mergeRoadmap(user.id(), body.roadmap());
         if (body.skills() != null && body.results() != null && !body.results().isEmpty()) {
             data.saveMatch(user.id(), body.skills(), body.interests() == null ? List.of() : body.interests(), body.results());
         }
@@ -90,7 +87,6 @@ public class AccountDataController {
     public record TargetRoleRequest(@NotBlank @Pattern(regexp="[0-9]{2}-[0-9]{4}\\.[0-9]{2}") String onetSocCode) { }
     public record CareerRequest(@NotBlank @Pattern(regexp="[0-9]{2}-[0-9]{4}\\.[0-9]{2}") String onetSocCode,
                                 @Valid Map<@NotBlank @Size(max=80) String, Object> career) { }
-    public record RoadmapRequest(@NotNull @Size(max=100) List<Map<@NotBlank @Size(max=120) String, Object>> items) { }
     public record ImportRequest(Map<String, Object> profile, @Size(max=100) List<Map<String,Object>> savedCareers,
                                 @Size(max=100) List<Map<String,Object>> roadmap, Map<String, Integer> skills,
                                 @Size(max=3) List<String> interests, @Size(max=25) List<Map<String,Object>> results) { }

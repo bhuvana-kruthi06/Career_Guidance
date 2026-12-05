@@ -128,13 +128,16 @@ The generated local data must exist for career search and matching. See [Prepare
 ### Current feature set
 
 - A short profile, interest selection, O*NET skill ratings, match explanations, and a what-if comparison that reruns the existing matcher.
+- Optional SBERT semantic reranking for role fit: 80% O*NET weighted skill coverage + 20% profile-to-role text similarity, followed by the existing capped RIASEC bonus. Enable by setting `INSTALL_SEMANTIC_MATCHER=true` and `CAREER_SEMANTIC_ENABLED=true` in `.env`, then rebuilding the backend. The first match downloads the configured model into a persistent Docker cache. If the model or package is unavailable, matching falls back to the original skill/RIASEC scoring. Scores are profile similarities, not employment probabilities.
+- Sankalp-inspired additions: role links inferred as an O*NET skill/RIASEC knowledge graph; optional VADER English tone signals for mentor/interview coaching; user-specific epsilon-greedy preference tuning from “This fits me / Not for me” feedback; and browser-based mentor voice input/output with English, Hindi and Kannada choices when supported. Feedback tuning uses local user feedback counts and does not claim Sankalp's exact RL model. See [`docs/MATCHING.md`](docs/MATCHING.md) for boundaries and limitations.
 - Career search, RIASEC filtering, occupation skill requirements, saved-career comparison (up to three), and a gap-ranked roadmap with curated learning resources.
 - Account registration/sign-in when enabled, match history and trend chart, per-user saved careers and roadmap progress, one-time local-data import, and account-data deletion.
 - Account-backed multi-phase learning roadmap, role-aware portfolio project recommendations, and saved AI mentor conversations.
 - Mock interview sessions with role/type/difficulty selection, per-answer feedback, saved readiness reports, and dashboard readiness metrics.
 - Job description skill matching with saved history and an action to add job-specific learning tasks to the roadmap.
 - Job application Kanban with CRUD, status moves, search/filtering, status analytics, and due follow-ups on the dashboard.
-- Guest preferences remain local. The matcher formula in `data_processing/matching_engine.py` is documented in [`docs/MATCHING.md`](docs/MATCHING.md) and has not changed.
+- Live target-role listings use Jooble when `JOOBLE_API_KEY` is configured, then Adzuna when valid credentials are available. If both providers are unavailable, the app searches Remotive's public remote-job feed, caches it for eight hours, and clearly labels its remote-only listings and possible 24-hour delay. Listings are matched against role/profile skill keywords and can be saved to the application tracker; users apply at the external listing. Keep provider keys in backend `.env` only. Jooble keys are issued for a specific country domain.
+- Guest preferences remain local. The matcher score components and fallback behavior are implemented in `data_processing/matching_engine.py`.
 
 See [`docs/CAREER_TOOLS.md`](docs/CAREER_TOOLS.md) for the authenticated API routes and record storage details. Job description text is analyzed locally and is not sent to an external AI provider. Interview answers may be sent to the configured server-side provider for feedback; without a configured key the local scoring rubric is used.
 

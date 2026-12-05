@@ -3,6 +3,7 @@ package edu.careerguidance.auth;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.sql.PreparedStatement;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -62,6 +63,35 @@ public class CareerIntelligenceRepository {
     public void updateSkillProgress(long userId, String roleCode, String skillName, String status) {
         jdbc.update("DELETE FROM skill_gap_progress WHERE user_id=? AND role_code=? AND skill_name=?", userId, roleCode, skillName);
         jdbc.update("INSERT INTO skill_gap_progress(user_id,role_code,skill_name,status) VALUES(?,?,?,?)", userId, roleCode, skillName, status);
+    }
+
+    public Map<String, List<Map<String, Object>>> skillEvidence(long userId, String roleCode) {
+        Map<String, List<Map<String, Object>>> evidence = new java.util.HashMap<>();
+        List<Map<String, Object>> rows = jdbc.query(
+                "SELECT id,skill_name,evidence_type,title,evidence_url,notes,created_at FROM skill_evidence WHERE user_id=? AND role_code=? ORDER BY created_at DESC,id DESC",
+                (rs, row) -> {
+                    Map<String, Object> item = new java.util.LinkedHashMap<>();
+                    item.put("id", rs.getLong("id")); item.put("skillName", rs.getString("skill_name"));
+                    item.put("evidenceType", rs.getString("evidence_type")); item.put("title", rs.getString("title"));
+                    item.put("url", rs.getString("evidence_url")); item.put("notes", rs.getString("notes"));
+                    item.put("createdAt", rs.getTimestamp("created_at").toInstant().toString());
+                    return item;
+                }, userId, roleCode);
+        for (Map<String, Object> item : rows) {
+            String skillName = String.valueOf(item.get("skillName"));
+            evidence.computeIfAbsent(skillName.toLowerCase(java.util.Locale.ROOT), ignored -> new ArrayList<>()).add(item);
+        }
+        return evidence;
+    }
+
+    public void addSkillEvidence(long userId, String roleCode, String skillName, String evidenceType,
+            String title, String url, String notes) {
+        jdbc.update("INSERT INTO skill_evidence(user_id,role_code,skill_name,evidence_type,title,evidence_url,notes) VALUES(?,?,?,?,?,?,?)",
+                userId, roleCode, skillName, evidenceType, title, url == null || url.isBlank() ? null : url, notes == null || notes.isBlank() ? null : notes);
+    }
+
+    public boolean deleteSkillEvidence(long userId, long evidenceId) {
+        return jdbc.update("DELETE FROM skill_evidence WHERE user_id=? AND id=?", userId, evidenceId) > 0;
     }
 
     private Map<String, Object> resumeRow(long id, String roleCode, String extracted, String report, String createdAt) {

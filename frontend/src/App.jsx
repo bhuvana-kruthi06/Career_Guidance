@@ -24,10 +24,10 @@ export function AppRoutes() {
     <Route path="/resume" element={<UserExperienceRoute><WorkspacePage /></UserExperienceRoute>} />
     <Route path="/skill-gaps" element={<UserExperienceRoute><WorkspacePage /></UserExperienceRoute>} />
     <Route path="/projects" element={<UserExperienceRoute><WorkspacePage /></UserExperienceRoute>} />
-    <Route path="/job-matcher" element={<UserExperienceRoute><WorkspacePage /></UserExperienceRoute>} />
+    <Route path="/job-matcher" element={<Navigate to="/applications" replace />} />
     <Route path="/applications" element={<UserExperienceRoute><WorkspacePage /></UserExperienceRoute>} />
     <Route path="/interview" element={<UserExperienceRoute><WorkspacePage /></UserExperienceRoute>} />
-    <Route path="/saved" element={<UserExperienceRoute><WorkspacePage /></UserExperienceRoute>} />
+    <Route path="/saved" element={<Navigate to="/careers" replace />} />
     <Route path="/settings" element={<UserExperienceRoute><WorkspacePage /></UserExperienceRoute>} />
     <Route path="/login" element={<AuthPage mode="login" />} />
     <Route path="/register" element={<AuthPage mode="register" />} />

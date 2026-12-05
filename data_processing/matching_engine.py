@@ -36,6 +36,7 @@ USAGE:
 """
 
 import sys
+import os
 import pandas as pd
 import numpy as np
 from pathlib import Path
@@ -99,6 +100,9 @@ class CareerResult:
     match_score:      float          # 0–100 (not a probability)
     base_score:       float          # score before RIASEC bonus
     riasec_bonus:     float          # bonus added from interest match
+    semantic_score:   float | None    # 0–100 SBERT cosine similarity; null in fallback mode
+    score_method:     str             # hybrid_sbert or skill_riasec_fallback
+    ranking_strategy: str
     strong_skills:    list[str]      # skills where student meets/exceeds requirement
     skill_gaps:       list[SkillGap] # sorted by gap_priority descending
     skills_assessed:  int            # number of career skills student rated
@@ -191,6 +195,54 @@ class CareerMatcher:
         bonus = matches * cfg["riasec_bonus_per_match"]
         return min(bonus, cfg["riasec_max_bonus"])
 
+    @staticmethod
+    def _profile_text(student_skills: dict[str, int], student_interests: list[str],
+                      assessment: dict | None, profile_context: str = "") -> str:
+        """Build a compact semantic query from user-provided career signals."""
+        skill_text = ", ".join(
+            f"{name} (self-rating {rating} out of 5)"
+            for name, rating in student_skills.items()
+        )
+        interest_names = {"R": "Realistic", "I": "Investigative", "A": "Artistic",
+                          "S": "Social", "E": "Enterprising", "C": "Conventional"}
+        interests = ", ".join(interest_names.get(str(code).upper(), str(code))
+                               for code in (student_interests or []))
+        preferences = []
+        for key, value in (assessment or {}).items():
+            if isinstance(value, str) and value.strip():
+                preferences.append(f"{key}: {value.strip()[:200]}")
+            elif isinstance(value, list):
+                items = [str(item).strip()[:100] for item in value[:8] if str(item).strip()]
+                if items:
+                    preferences.append(f"{key}: {', '.join(items)}")
+        parts = []
+        if skill_text:
+            parts.append(f"Skills: {skill_text}")
+        if interests:
+            parts.append(f"Work interests: {interests}")
+        if preferences:
+            parts.append("Career preferences: " + "; ".join(preferences))
+        if profile_context.strip():
+            parts.append("Education, experience, and career goals: " + profile_context.strip()[:2000])
+        return ". ".join(parts)
+
+    @staticmethod
+    def _semantic_scores(profile_text: str, role_texts: list[str]) -> list[float] | None:
+        """Optional SBERT similarity. Returns None when disabled or unavailable."""
+        if os.getenv("CAREER_SEMANTIC_ENABLED", "false").strip().lower() not in {"1", "true", "yes", "on"}:
+            return None
+        try:
+            from sentence_transformers import SentenceTransformer
+            model_name = os.getenv("CAREER_SEMANTIC_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+            model = SentenceTransformer(model_name)
+            embeddings = model.encode([profile_text, *role_texts], normalize_embeddings=True,
+                                      convert_to_numpy=True, show_progress_bar=False)
+            similarities = np.asarray(embeddings[1:] @ embeddings[0], dtype=float)
+            return [round(float(np.clip(score, 0.0, 1.0) * 100), 2) for score in similarities]
+        except Exception as exc:
+            print(f"SBERT unavailable; using skill and RIASEC scoring ({type(exc).__name__}).", file=sys.stderr)
+            return None
+
     # ── Score computation for one occupation ──────────────────────────────────
 
     def _score_occupation(
@@ -268,6 +320,9 @@ class CareerMatcher:
         top_n: int | None = None,
         min_score: float | None = None,
         assessed_only: bool = False,
+        assessment: dict | None = None,
+        profile_context: str = "",
+        ranking_strategy: str = "skill_riasec",
     ) -> list[CareerResult]:
         """
         Match a student profile against all careers.
@@ -289,8 +344,12 @@ class CareerMatcher:
             They reflect weighted skill coverage only.
         """
         cfg       = MATCHING_CONFIG
+        if ranking_strategy not in {"skill_riasec", "semantic_hybrid", "interest_weighted"}:
+            ranking_strategy = "skill_riasec"
         top_n     = top_n     or cfg["top_n"]
         min_score = min_score if min_score is not None else cfg["min_match_score"]
+        semantic_requested = os.getenv("CAREER_SEMANTIC_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+        semantic_requested = semantic_requested and ranking_strategy != "skill_riasec"
 
         # Normalise student skill keys to lowercase for matching
         student_levels  = {k.lower().strip(): self.student_to_onet_level(v)
@@ -327,11 +386,9 @@ class CareerMatcher:
             riasec_bonus = self._compute_riasec_bonus(
                 student_interests or [], career_riasec
             )
-            final_score = round(min(100.0, base_score + riasec_bonus), 2)
-
-            if final_score < min_score:
+            starting_bonus = riasec_bonus * 2 if ranking_strategy == "interest_weighted" else riasec_bonus
+            if round(min(100.0, base_score + starting_bonus), 2) < min_score and not semantic_requested:
                 continue
-
             results.append(CareerResult(
                 rank             = 0,     # assigned after sorting
                 onet_soc_code    = str(soc_code),
@@ -339,15 +396,55 @@ class CareerMatcher:
                 description      = occ_desc[:200] if occ_desc else "",
                 job_zone         = job_zone,
                 riasec_codes     = career_riasec,
-                match_score      = final_score,
+                match_score      = round(min(100.0, base_score + riasec_bonus), 2),
                 base_score       = base_score,
                 riasec_bonus     = riasec_bonus,
+                semantic_score  = None,
+                score_method    = "skill_riasec_fallback",
+                ranking_strategy = ranking_strategy,
                 strong_skills    = strong,
                 skill_gaps       = gaps,
                 skills_assessed  = assessed,
                 skills_total     = total,
             ))
 
+        # Re-rank a bounded candidate pool with SBERT when explicitly enabled.
+        # The deterministic O*NET score remains available as a graceful fallback.
+        profile_text = self._profile_text(student_skills, student_interests or [], assessment, profile_context)
+        candidate_count = min(100, max(50, (top_n or cfg["top_n"]) * 10))
+        candidates = sorted(results, key=lambda result: result.base_score, reverse=True)[:candidate_count]
+        semantic_scores = None
+        if semantic_requested and profile_text:
+            skills_by_code = self._map.groupby("onet_soc_code")["element_name"].apply(
+                lambda names: ", ".join(names.astype(str).drop_duplicates())
+            ).to_dict()
+            role_texts = [" ".join([item.occupation_title, item.description,
+                                    "Required occupational skills: " + skills_by_code.get(item.onet_soc_code, ""),
+                                    "RIASEC interests: " + ", ".join(item.riasec_codes)])
+                          for item in candidates]
+            semantic_scores = self._semantic_scores(profile_text, role_texts)
+        if semantic_scores is not None:
+            for result, semantic_score in zip(candidates, semantic_scores):
+                result.semantic_score = semantic_score
+                if ranking_strategy == "interest_weighted":
+                    result.match_score = round(min(100.0,
+                        0.85 * result.base_score + 0.15 * semantic_score + min(10.0, result.riasec_bonus * 2)), 2)
+                    result.score_method = "interest_weighted_hybrid"
+                else:
+                    # Project-selected 80/20 blend; the paper's reported method is not copied verbatim.
+                    result.match_score = round(min(100.0,
+                        0.80 * result.base_score + 0.20 * semantic_score + result.riasec_bonus), 2)
+                    result.score_method = "hybrid_sbert"
+        elif ranking_strategy == "interest_weighted":
+            for result in results:
+                result.match_score = round(min(100.0, result.base_score + min(10.0, result.riasec_bonus * 2)), 2)
+                result.score_method = "interest_weighted_fallback"
+        elif ranking_strategy == "semantic_hybrid":
+            # Report the actual deterministic fallback when the optional model is unavailable.
+            for result in results:
+                result.ranking_strategy = "skill_riasec"
+
+        results = [result for result in results if result.match_score >= min_score]
         # Sort and rank
         results.sort(key=lambda r: r.match_score, reverse=True)
         for i, r in enumerate(results[:top_n], start=1):

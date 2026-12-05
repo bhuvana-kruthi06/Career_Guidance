@@ -5,7 +5,7 @@ import { Badge, Button, Card, CardHeading, MetricCard } from '../components/ui/P
 import { useAuth } from '../auth/AuthContext.jsx';
 import { authApi } from '../api/auth.js';
 
-export default function CareerDashboard({ firstName, profile, ratings, interests, results, savedCount, completedSteps, totalSteps, setPage, onAskMentor, targetRole }) {
+export default function CareerDashboard({ firstName, profile, ratings, interests, results, completedSteps, totalSteps, setPage, onAskMentor, targetRole }) {
   const { enabled, accessToken } = useAuth();
   const [resumeScore, setResumeScore] = useState(null); const [skillCompletion, setSkillCompletion] = useState(null); const [skillGapData, setSkillGapData] = useState(null);
   const [applicationSummary, setApplicationSummary] = useState(null); const [interviewScore, setInterviewScore] = useState(null); const [recommendedProjects, setRecommendedProjects] = useState([]);
@@ -135,10 +135,6 @@ export default function CareerDashboard({ firstName, profile, ratings, interests
         <Timeline items={upcomingTasks.length ? upcomingTasks : [{title:'Generate a personalized roadmap',meta:'Growth plan',date:'Next up'}]} />
       </Card>
 
-      <Card className="saved-card" variant="compact">
-        <div className="saved-icon"><Icon name="briefcase" size={17} /></div><div><span className="card-eyebrow">SAVED DIRECTIONS</span><strong>{savedCount}</strong><small>{savedCount === 1 ? 'career in your shortlist' : 'careers in your shortlist'}</small></div>
-        <button className="card-arrow" aria-label="Open saved careers" onClick={() => setPage('saved')}><Icon name="arrow" size={16} /></button>
-      </Card>
     </div>
   </main>;
 }

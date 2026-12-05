@@ -18,14 +18,19 @@ public class CareerRecommendationService {
     private final MatcherBridge matcher;
     private final CareerCatalogService careers;
     private final ResourceCatalogService resources;
+    private final CareerKnowledgeGraphService knowledgeGraph;
     private final ObjectMapper mapper;
 
     public CareerRecommendationService(MatcherBridge matcher, CareerCatalogService careers,
-            ResourceCatalogService resources, ObjectMapper mapper) {
-        this.matcher = matcher; this.careers = careers; this.resources = resources; this.mapper = mapper;
+            ResourceCatalogService resources, CareerKnowledgeGraphService knowledgeGraph, ObjectMapper mapper) {
+        this.matcher = matcher; this.careers = careers; this.resources = resources; this.knowledgeGraph = knowledgeGraph; this.mapper = mapper;
     }
 
     public List<Map<String, Object>> recommend(MatchRequest request) {
+        return recommend(request, request.getRankingStrategy());
+    }
+
+    public List<Map<String, Object>> recommend(MatchRequest request, String rankingStrategy) {
         if (request.getStudentSkills() == null || request.getStudentSkills().size() < 3)
             throw new IllegalArgumentException("Rate at least three skills to get recommendations.");
         if (request.getStudentInterests() == null || request.getStudentInterests().isEmpty()
@@ -34,7 +39,8 @@ public class CareerRecommendationService {
             throw new IllegalArgumentException("Choose between one and three valid work interests.");
         JsonNode matches = matcher.match(Map.of("student_skills", request.getStudentSkills(),
                 "student_interests", request.getStudentInterests(), "top_n", request.getTopN() == null ? 10 : request.getTopN(),
-                "assessed_only", true));
+                "assessed_only", true, "assessment", request.getAssessment(),
+                "profile_context", request.getProfileContext(), "ranking_strategy", rankingStrategy == null ? "skill_riasec" : rankingStrategy));
         List<Map<String, Object>> result = mapper.convertValue(matches, new TypeReference<>() {});
         for (Map<String, Object> role : result) enrich(role, request.getStudentSkills(), request.getStudentInterests(), request.getAssessment());
         return result;
@@ -88,7 +94,16 @@ public class CareerRecommendationService {
                             "estimated_hours", item.getOrDefault("estimated_hours", 0), "cost", item.getOrDefault("cost", "Not specified"))));
         }
         role.put("learning_resources", learning);
-        role.put("data_basis", "O*NET career and skill data, profile ratings, and selected interests");
+        role.put("ranking_strategy", role.getOrDefault("ranking_strategy", "skill_riasec"));
+        Map<String, Object> graph = knowledgeGraph.neighborhood(code, 3);
+        role.put("knowledge_graph", graph);
+        List<Map<String, Object>> relatedRoles = castMapList(graph.get("relatedRoles"));
+        if (!relatedRoles.isEmpty()) role.put("knowledge_graph_explanation", "Related career nodes share "
+                + String.join(", ", castStringList(relatedRoles.getFirst().get("sharedSkills")))
+                + (Boolean.TRUE.equals(relatedRoles.getFirst().get("sharedInterest")) ? " and at least one RIASEC interest family" : "") + " in the local O*NET graph.");
+        role.put("data_basis", "O*NET career and skill data, profile ratings, and selected interests"
+                + (role.get("semantic_score") != null
+                    ? "; SBERT semantic similarity between assessment preferences and role descriptions" : ""));
     }
 
     @SuppressWarnings("unchecked") private static List<Map<String, Object>> castMapList(Object value) {

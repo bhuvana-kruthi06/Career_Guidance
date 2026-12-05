@@ -76,16 +76,14 @@ describe('career guidance flow', () => {
     expect(screen.getByText(/1 of 3 steps complete/i)).toBeTruthy();
   });
 
-  it('shows and removes a locally saved career', async () => {
+  it('redirects the retired saved-careers page and preserves existing saved data', async () => {
     localStorage.setItem('pathfinder-saved', JSON.stringify([{ onet_soc_code: '15-1252.00', occupation_title: 'Software Developers', match_score: 88, description: 'Build software.' }]));
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce({ ok: true, json: async () => coreSkills }));
+    window.history.replaceState({}, '', '/saved');
     render(<App />);
-    await screen.findByLabelText(/Where are you in your journey/);
-    fireEvent.click(screen.getByRole('button', { name: /Saved careers/i }));
-    expect(screen.getByRole('heading', { name: 'Software Developers' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /Remove Software Developers/i }));
-    expect(screen.getByText(/Your shortlist starts with a spark/i)).toBeTruthy();
-    await waitFor(() => expect(JSON.parse(localStorage.getItem('pathfinder-saved'))).toEqual([]));
+    expect(await screen.findByText(/Search the local O\*NET career catalog/i)).toBeTruthy();
+    expect(window.location.pathname).toBe('/careers');
+    expect(JSON.parse(localStorage.getItem('pathfinder-saved'))).toHaveLength(1);
   });
 
   it('applies and persists the selected Settings theme', async () => {

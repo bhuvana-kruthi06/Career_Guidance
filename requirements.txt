@@ -6,6 +6,7 @@
 # Using >= to allow pip to find pre-built wheels compatible with Python 3.15
 pandas>=2.2.0
 numpy>=2.1.0
+vaderSentiment>=3.3.2,<4
 openpyxl>=3.1.0           # Required to read O*NET .xlsx files
 
 # --- Exploratory Data Analysis & Visualisation ---
